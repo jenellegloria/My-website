@@ -95,6 +95,14 @@
 <div id="pong-wrap">
   <canvas id="pong" width="400" height="250"></canvas>
   <div class="pong-help">click to play &middot; mouse, touch, or &uarr;/&darr; keys</div>
+
+  <form id="pong-entry" hidden>
+    NEW HIGH SCORE! initials:
+    <input id="pong-initials" maxlength="3" autocomplete="off" size="3">
+    <button type="submit">save</button>
+  </form>
+
+  <div id="pong-scores"></div>
 </div>
 
 <style>
@@ -107,22 +115,136 @@
     touch-action: none;
   }
   .pong-help { font-size: 11px; color: #999999; margin-top: 4px; }
+  #pong-entry {
+    margin-top: 10px;
+    font-family: 'Courier New', monospace;
+    font-size: 13px;
+    color: #000080;
+  }
+  #pong-initials {
+    font-family: 'Courier New', monospace;
+    font-size: 14px;
+    text-transform: uppercase;
+    text-align: center;
+    letter-spacing: 3px;
+  }
+  #pong-scores {
+    display: inline-block;
+    margin-top: 12px;
+    background: #000000;
+    color: #00ff00;
+    font-family: 'Courier New', monospace;
+    font-size: 13px;
+    padding: 8px 16px;
+    text-align: left;
+    white-space: pre;
+  }
 </style>
 
 <script>
 (function () {
+  const SCORES_URL = 'https://script.google.com/macros/s/AKfycbwrwW7U188YYuZh11NaQUCX_qdRqrTxDLUT_45DwGCX2v0qR1g6gq9V2oqpp1RHATJCIw/exec';
+
   const c = document.getElementById('pong');
   const ctx = c.getContext('2d');
+  const form = document.getElementById('pong-entry');
+  const input = document.getElementById('pong-initials');
+  const saveBtn = form.querySelector('button');
+  const board = document.getElementById('pong-scores');
+
   const W = c.width, H = c.height;
   const PH = 50, PW = 6, R = 5, GAP = 10;
+  const MAX_SCORES = 5;
+
   const player = { y: H / 2 - PH / 2 };
   const cpu = { y: H / 2 - PH / 2 };
-  let ball, scoreP = 0, scoreC = 0, running = false;
+  let ball, score = 0, lives = 3;
+  let state = 'ready'; // ready, playing, entering, over
+  let highScores = [];
   const keys = {};
 
+  // ---- shared high scores (Google Sheet) ----
+  function renderScores(message) {
+    let text = 'HIGH SCORES\n';
+    if (message) {
+      text += '  ' + message;
+    } else if (highScores.length === 0) {
+      text += '  --- none yet ---';
+    } else {
+      highScores.forEach((s, i) => {
+        text += '\n' + (i + 1) + '. ' + s.name.padEnd(3, ' ') + '  ' + String(s.score).padStart(5, ' ');
+      });
+    }
+    board.textContent = text;
+  }
+
+  function loadScores() {
+    return fetch(SCORES_URL)
+      .then(r => r.json())
+      .then(data => {
+        highScores = Array.isArray(data.scores) ? data.scores : [];
+        renderScores();
+      })
+      .catch(() => renderScores('(could not load scores)'));
+  }
+
+  renderScores('loading...');
+  loadScores();
+
+  function qualifies(points) {
+    if (points <= 0) return false;
+    return highScores.length < MAX_SCORES || points > highScores[highScores.length - 1].score;
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || '???';
+    saveBtn.disabled = true;
+    renderScores('saving...');
+
+    fetch(SCORES_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ name: name, score: score })
+    })
+      .then(r => r.json())
+      .then(data => {
+        highScores = Array.isArray(data.scores) ? data.scores : highScores;
+        renderScores();
+      })
+      .catch(() => renderScores('(could not save score)'))
+      .finally(() => {
+        saveBtn.disabled = false;
+        form.hidden = true;
+        input.value = '';
+        state = 'over';
+      });
+  });
+
+  // ---- game ----
   function resetBall(dir) {
     ball = { x: W / 2, y: H / 2, vx: 3 * dir, vy: (Math.random() * 2 - 1) * 2 };
   }
+
+  function startGame() {
+    score = 0;
+    lives = 3;
+    player.y = cpu.y = H / 2 - PH / 2;
+    resetBall(1);
+    state = 'playing';
+    loadScores(); // refresh so the leaderboard is current
+  }
+
+  function gameOver() {
+    if (qualifies(score)) {
+      state = 'entering';
+      form.hidden = false;
+      input.focus();
+    } else {
+      state = 'over';
+    }
+  }
+
   resetBall(1);
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -132,16 +254,20 @@
     player.y = (clientY - r.top) * (H / r.height) - PH / 2;
   }
 
+  function handleStart() {
+    if (state === 'ready' || state === 'over') startGame();
+  }
+
   c.addEventListener('mousemove', e => movePaddleTo(e.clientY));
   c.addEventListener('touchmove', e => {
     e.preventDefault();
     movePaddleTo(e.touches[0].clientY);
   }, { passive: false });
-  c.addEventListener('click', () => running = true);
-  c.addEventListener('touchstart', () => running = true);
+  c.addEventListener('click', handleStart);
+  c.addEventListener('touchstart', handleStart);
 
   document.addEventListener('keydown', e => {
-    if (running && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    if (state === 'playing' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       keys[e.key] = true;
     }
@@ -149,7 +275,6 @@
   document.addEventListener('keyup', e => keys[e.key] = false);
 
   function hitPaddle(paddleY) {
-    // angle depends on where the ball hits the paddle
     ball.vy = ((ball.y - (paddleY + PH / 2)) / (PH / 2)) * 4;
     ball.vx = clamp(-ball.vx * 1.05, -9, 9);
   }
@@ -159,7 +284,6 @@
     if (keys.ArrowDown) player.y += 5;
     player.y = clamp(player.y, 0, H - PH);
 
-    // computer follows the ball, but not perfectly
     const target = ball.y - PH / 2;
     cpu.y += clamp(target - cpu.y, -2.8, 2.8);
     cpu.y = clamp(cpu.y, 0, H - PH);
@@ -170,19 +294,25 @@
     if (ball.y < R) { ball.y = R; ball.vy *= -1; }
     if (ball.y > H - R) { ball.y = H - R; ball.vy *= -1; }
 
-    // player paddle (left)
     if (ball.vx < 0 && ball.x - R <= GAP + PW && ball.x >= GAP &&
         ball.y >= player.y && ball.y <= player.y + PH) {
       hitPaddle(player.y);
+      score += 1;
     }
-    // cpu paddle (right)
     if (ball.vx > 0 && ball.x + R >= W - GAP - PW && ball.x <= W - GAP &&
         ball.y >= cpu.y && ball.y <= cpu.y + PH) {
       hitPaddle(cpu.y);
     }
 
-    if (ball.x < -R) { scoreC++; resetBall(1); }
-    if (ball.x > W + R) { scoreP++; resetBall(-1); }
+    if (ball.x > W + R) {
+      score += 5;
+      resetBall(-1);
+    }
+    if (ball.x < -R) {
+      lives -= 1;
+      if (lives <= 0) gameOver();
+      else resetBall(1);
+    }
   }
 
   function draw() {
@@ -194,21 +324,28 @@
 
     ctx.fillRect(GAP, player.y, PW, PH);
     ctx.fillRect(W - GAP - PW, cpu.y, PW, PH);
-    ctx.fillRect(ball.x - R, ball.y - R, R * 2, R * 2);
+    if (state === 'playing') ctx.fillRect(ball.x - R, ball.y - R, R * 2, R * 2);
 
-    ctx.font = '24px "Courier New", monospace';
+    ctx.font = '16px "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SCORE ' + score, 22, 24);
+    ctx.textAlign = 'right';
+    ctx.fillText('LIVES ' + lives, W - 22, 24);
+
     ctx.textAlign = 'center';
-    ctx.fillText(scoreP, W / 4, 30);
-    ctx.fillText(scoreC, (W * 3) / 4, 30);
-
-    if (!running) {
-      ctx.font = '16px "Courier New", monospace';
+    if (state === 'ready') {
       ctx.fillText('CLICK TO PLAY', W / 2, H / 2 + 40);
+    } else if (state === 'entering') {
+      ctx.fillText('GAME OVER', W / 2, H / 2 - 10);
+      ctx.fillText('ENTER YOUR INITIALS BELOW', W / 2, H / 2 + 20);
+    } else if (state === 'over') {
+      ctx.fillText('GAME OVER', W / 2, H / 2 - 10);
+      ctx.fillText('CLICK TO PLAY AGAIN', W / 2, H / 2 + 20);
     }
   }
 
   function loop() {
-    if (running) update();
+    if (state === 'playing') update();
     draw();
     requestAnimationFrame(loop);
   }
@@ -216,5 +353,6 @@
 })();
 </script>
 
+  
 </body>
 </html>
