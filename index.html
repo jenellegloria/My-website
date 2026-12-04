@@ -7,11 +7,13 @@
   <meta name="description" content="Jenelle Salisbury is a Philosophy professor at Delta College. Her PhD is from the University of Connecticut, where she studied Philosophy of Mind and Epistemology.">
   <style>
     body {
-      background-color: #ffffff;
-      color: #000000;
-      font-family: Arial, sans-serif;
-      font-size: 14px;
-      margin: 20px;
+        background-color: #ffffff;
+        color: #000000;
+        font-family: Arial, sans-serif;
+        font-size: 14px;
+        max-width: 600px;
+        margin: 40px auto;
+         padding: 0 20px;
     }
 
     h1 {
@@ -82,15 +84,137 @@
 </head>
 <body>
 
-  <p>Hi, I'm Jenelle. This is my website.<span class="cursor"></span></p>
+  <p>Hi, I'm Jenelle. Welcome to my website. I hope you love it here.<span class="cursor"></span></p>
 
   <p>E-mail me at <a href="mailto:jenellegloria@gmail.com">jenellegloria@gmail.com</a> to get in touch!!</p>
 
   <br>
   <br>
-  <p></p><a href="writing.html">Writing</a></p>
+  <p><a href="writing.html">Writing</a></p>
 
+<div id="pong-wrap">
+  <canvas id="pong" width="400" height="250"></canvas>
+  <div class="pong-help">click to play &middot; mouse, touch, or &uarr;/&darr; keys</div>
+</div>
 
+<style>
+  #pong-wrap { margin-top: 30px; text-align: center; }
+  #pong {
+    background: #000000;
+    border: 2px solid #000080;
+    max-width: 100%;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .pong-help { font-size: 11px; color: #999999; margin-top: 4px; }
+</style>
+
+<script>
+(function () {
+  const c = document.getElementById('pong');
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height;
+  const PH = 50, PW = 6, R = 5, GAP = 10;
+  const player = { y: H / 2 - PH / 2 };
+  const cpu = { y: H / 2 - PH / 2 };
+  let ball, scoreP = 0, scoreC = 0, running = false;
+  const keys = {};
+
+  function resetBall(dir) {
+    ball = { x: W / 2, y: H / 2, vx: 3 * dir, vy: (Math.random() * 2 - 1) * 2 };
+  }
+  resetBall(1);
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  function movePaddleTo(clientY) {
+    const r = c.getBoundingClientRect();
+    player.y = (clientY - r.top) * (H / r.height) - PH / 2;
+  }
+
+  c.addEventListener('mousemove', e => movePaddleTo(e.clientY));
+  c.addEventListener('touchmove', e => {
+    e.preventDefault();
+    movePaddleTo(e.touches[0].clientY);
+  }, { passive: false });
+  c.addEventListener('click', () => running = true);
+  c.addEventListener('touchstart', () => running = true);
+
+  document.addEventListener('keydown', e => {
+    if (running && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      keys[e.key] = true;
+    }
+  });
+  document.addEventListener('keyup', e => keys[e.key] = false);
+
+  function hitPaddle(paddleY) {
+    // angle depends on where the ball hits the paddle
+    ball.vy = ((ball.y - (paddleY + PH / 2)) / (PH / 2)) * 4;
+    ball.vx = clamp(-ball.vx * 1.05, -9, 9);
+  }
+
+  function update() {
+    if (keys.ArrowUp) player.y -= 5;
+    if (keys.ArrowDown) player.y += 5;
+    player.y = clamp(player.y, 0, H - PH);
+
+    // computer follows the ball, but not perfectly
+    const target = ball.y - PH / 2;
+    cpu.y += clamp(target - cpu.y, -2.8, 2.8);
+    cpu.y = clamp(cpu.y, 0, H - PH);
+
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+
+    if (ball.y < R) { ball.y = R; ball.vy *= -1; }
+    if (ball.y > H - R) { ball.y = H - R; ball.vy *= -1; }
+
+    // player paddle (left)
+    if (ball.vx < 0 && ball.x - R <= GAP + PW && ball.x >= GAP &&
+        ball.y >= player.y && ball.y <= player.y + PH) {
+      hitPaddle(player.y);
+    }
+    // cpu paddle (right)
+    if (ball.vx > 0 && ball.x + R >= W - GAP - PW && ball.x <= W - GAP &&
+        ball.y >= cpu.y && ball.y <= cpu.y + PH) {
+      hitPaddle(cpu.y);
+    }
+
+    if (ball.x < -R) { scoreC++; resetBall(1); }
+    if (ball.x > W + R) { scoreP++; resetBall(-1); }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#00ff00';
+    for (let y = 0; y < H; y += 16) ctx.fillRect(W / 2 - 1, y, 2, 8);
+
+    ctx.fillRect(GAP, player.y, PW, PH);
+    ctx.fillRect(W - GAP - PW, cpu.y, PW, PH);
+    ctx.fillRect(ball.x - R, ball.y - R, R * 2, R * 2);
+
+    ctx.font = '24px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(scoreP, W / 4, 30);
+    ctx.fillText(scoreC, (W * 3) / 4, 30);
+
+    if (!running) {
+      ctx.font = '16px "Courier New", monospace';
+      ctx.fillText('CLICK TO PLAY', W / 2, H / 2 + 40);
+    }
+  }
+
+  function loop() {
+    if (running) update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
 
 </body>
 </html>
