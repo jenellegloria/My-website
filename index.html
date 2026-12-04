@@ -94,15 +94,7 @@
 
 <div id="pong-wrap">
   <canvas id="pong" width="400" height="250"></canvas>
-  <div class="pong-help">click to play &middot; mouse, touch, or &uarr;/&darr; keys</div>
-
-  <form id="pong-entry" hidden>
-    NEW HIGH SCORE! initials:
-    <input id="pong-initials" maxlength="3" autocomplete="off" size="3">
-    <button type="submit">save</button>
-  </form>
-
-  <div id="pong-scores"></div>
+  <div class="pong-help">mouse, touch, or &uarr;/&darr; keys</div>
 </div>
 
 <style>
@@ -115,113 +107,88 @@
     touch-action: none;
   }
   .pong-help { font-size: 11px; color: #999999; margin-top: 4px; }
-  #pong-entry {
-    margin-top: 10px;
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    color: #000080;
-  }
-  #pong-initials {
-    font-family: 'Courier New', monospace;
-    font-size: 14px;
-    text-transform: uppercase;
-    text-align: center;
-    letter-spacing: 3px;
-  }
-  #pong-scores {
-    display: inline-block;
-    margin-top: 12px;
-    background: #000000;
-    color: #00ff00;
-    font-family: 'Courier New', monospace;
-    font-size: 13px;
-    padding: 8px 16px;
-    text-align: left;
-    white-space: pre;
-  }
 </style>
 
 <script>
 (function () {
   const SCORES_URL = 'https://script.google.com/macros/s/AKfycbwrwW7U188YYuZh11NaQUCX_qdRqrTxDLUT_45DwGCX2v0qR1g6gq9V2oqpp1RHATJCIw/exec';
+  const SHARED = SCORES_URL.indexOf('/exec') !== -1;
+  const LOCAL_KEY = 'jenelle-pong-scores';
 
   const c = document.getElementById('pong');
   const ctx = c.getContext('2d');
-  const form = document.getElementById('pong-entry');
-  const input = document.getElementById('pong-initials');
-  const saveBtn = form.querySelector('button');
-  const board = document.getElementById('pong-scores');
-
   const W = c.width, H = c.height;
   const PH = 50, PW = 6, R = 5, GAP = 10;
   const MAX_SCORES = 5;
+  const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const FONT = '"Courier New", monospace';
+  const GREEN = '#00ff00';
+
+  // initials entry layout
+  const LETTER_Y = 150;
+  const SLOT_X = [W / 2 - 40, W / 2, W / 2 + 40];
+  const END_BTN = { x: W / 2 - 35, y: 198, w: 70, h: 28 };
 
   const player = { y: H / 2 - PH / 2 };
   const cpu = { y: H / 2 - PH / 2 };
   let ball, score = 0, lives = 3;
-  let state = 'ready'; // ready, playing, entering, over
-  let highScores = [];
+  let state = 'ready'; // ready, playing, entering, saving, over
+  let highScores = [], scoresStatus = 'loading';
+  let initials = [0, 0, 0], slot = 0, newEntry = null;
   const keys = {};
 
-  // ---- shared high scores (Google Sheet) ----
-  function renderScores(message) {
-    let text = 'HIGH SCORES\n';
-    if (message) {
-      text += '  ' + message;
-    } else if (highScores.length === 0) {
-      text += '  --- none yet ---';
-    } else {
-      highScores.forEach((s, i) => {
-        text += '\n' + (i + 1) + '. ' + s.name.padEnd(3, ' ') + '  ' + String(s.score).padStart(5, ' ');
-      });
-    }
-    board.textContent = text;
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function blink(ms) { return Math.floor(Date.now() / ms) % 2 === 0; }
+
+  // ---------- high scores ----------
+  function setScores(list) {
+    highScores = Array.isArray(list) ? list.slice(0, MAX_SCORES) : [];
+    scoresStatus = 'ok';
   }
 
   function loadScores() {
-    return fetch(SCORES_URL)
+    if (!SHARED) {
+      try { setScores(JSON.parse(localStorage.getItem(LOCAL_KEY))); }
+      catch (e) { setScores([]); }
+      return;
+    }
+    fetch(SCORES_URL)
       .then(r => r.json())
-      .then(data => {
-        highScores = Array.isArray(data.scores) ? data.scores : [];
-        renderScores();
-      })
-      .catch(() => renderScores('(could not load scores)'));
+      .then(d => setScores(d.scores))
+      .catch(() => { if (!highScores.length) scoresStatus = 'error'; });
   }
 
-  renderScores('loading...');
-  loadScores();
-
-  function qualifies(points) {
-    if (points <= 0) return false;
-    return highScores.length < MAX_SCORES || points > highScores[highScores.length - 1].score;
-  }
-
-  form.addEventListener('submit', e => {
-    e.preventDefault();
-    const name = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || '???';
-    saveBtn.disabled = true;
-    renderScores('saving...');
-
+  function saveScore(name) {
+    newEntry = { name: name, score: score };
+    if (!SHARED) {
+      const list = highScores.concat([newEntry])
+        .sort((a, b) => b.score - a.score)
+        .slice(0, MAX_SCORES);
+      try { localStorage.setItem(LOCAL_KEY, JSON.stringify(list)); } catch (e) {}
+      setScores(list);
+      state = 'over';
+      return;
+    }
+    state = 'saving';
     fetch(SCORES_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ name: name, score: score })
     })
       .then(r => r.json())
-      .then(data => {
-        highScores = Array.isArray(data.scores) ? data.scores : highScores;
-        renderScores();
-      })
-      .catch(() => renderScores('(could not save score)'))
-      .finally(() => {
-        saveBtn.disabled = false;
-        form.hidden = true;
-        input.value = '';
-        state = 'over';
-      });
-  });
+      .then(d => setScores(d.scores))
+      .catch(() => { scoresStatus = 'error'; })
+      .finally(() => { state = 'over'; });
+  }
 
-  // ---- game ----
+  function qualifies(points) {
+    if (points <= 0) return false;
+    return highScores.length < MAX_SCORES || points > highScores[highScores.length - 1].score;
+  }
+
+  loadScores();
+
+  // ---------- game flow ----------
   function resetBall(dir) {
     ball = { x: W / 2, y: H / 2, vx: 3 * dir, vy: (Math.random() * 2 - 1) * 2 };
   }
@@ -229,51 +196,87 @@
   function startGame() {
     score = 0;
     lives = 3;
+    newEntry = null;
     player.y = cpu.y = H / 2 - PH / 2;
     resetBall(1);
     state = 'playing';
-    loadScores(); // refresh so the leaderboard is current
+    loadScores();
   }
 
   function gameOver() {
     if (qualifies(score)) {
+      initials = [0, 0, 0];
+      slot = 0;
       state = 'entering';
-      form.hidden = false;
-      input.focus();
     } else {
       state = 'over';
     }
   }
 
+  function changeLetter(d) {
+    initials[slot] = (initials[slot] + d + CHARS.length) % CHARS.length;
+  }
+
+  function submitInitials() {
+    saveScore(initials.map(i => CHARS[i]).join(''));
+  }
+
   resetBall(1);
 
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-
-  function movePaddleTo(clientY) {
+  // ---------- controls ----------
+  function canvasPoint(e) {
     const r = c.getBoundingClientRect();
-    player.y = (clientY - r.top) * (H / r.height) - PH / 2;
+    return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
   }
 
-  function handleStart() {
-    if (state === 'ready' || state === 'over') startGame();
-  }
+  c.addEventListener('pointermove', e => {
+    if (state === 'playing') player.y = canvasPoint(e).y - PH / 2;
+  });
 
-  c.addEventListener('mousemove', e => movePaddleTo(e.clientY));
-  c.addEventListener('touchmove', e => {
-    e.preventDefault();
-    movePaddleTo(e.touches[0].clientY);
-  }, { passive: false });
-  c.addEventListener('click', handleStart);
-  c.addEventListener('touchstart', handleStart);
+  c.addEventListener('pointerdown', e => {
+    const p = canvasPoint(e);
+    if (state === 'ready' || state === 'over') {
+      startGame();
+      return;
+    }
+    if (state === 'entering') {
+      if (p.x > END_BTN.x && p.x < END_BTN.x + END_BTN.w &&
+          p.y > END_BTN.y && p.y < END_BTN.y + END_BTN.h) {
+        submitInitials();
+        return;
+      }
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(p.x - SLOT_X[i]) < 20 && p.y > LETTER_Y - 60 && p.y < LETTER_Y + 40) {
+          slot = i;
+          changeLetter(p.y < LETTER_Y - 11 ? 1 : -1); // tap top half = up, bottom half = down
+        }
+      }
+    }
+  });
 
   document.addEventListener('keydown', e => {
-    if (state === 'playing' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault();
-      keys[e.key] = true;
+    const k = e.key;
+    if (state === 'playing') {
+      if (k === 'ArrowUp' || k === 'ArrowDown') { e.preventDefault(); keys[k] = true; }
+      return;
     }
+    if (state !== 'entering') return;
+
+    if (k === 'ArrowUp') changeLetter(1);
+    else if (k === 'ArrowDown') changeLetter(-1);
+    else if (k === 'ArrowLeft' || k === 'Backspace') slot = Math.max(0, slot - 1);
+    else if (k === 'ArrowRight') slot = Math.min(2, slot + 1);
+    else if (k === 'Enter') { if (slot < 2) slot++; else submitInitials(); }
+    else if (k.length === 1 && CHARS.indexOf(k.toUpperCase()) !== -1) {
+      initials[slot] = CHARS.indexOf(k.toUpperCase());
+      if (slot < 2) slot++;
+    }
+    else return;
+    e.preventDefault();
   });
   document.addEventListener('keyup', e => keys[e.key] = false);
 
+  // ---------- physics ----------
   function hitPaddle(paddleY) {
     ball.vy = ((ball.y - (paddleY + PH / 2)) / (PH / 2)) * 4;
     ball.vx = clamp(-ball.vx * 1.05, -9, 9);
@@ -304,10 +307,7 @@
       hitPaddle(cpu.y);
     }
 
-    if (ball.x > W + R) {
-      score += 5;
-      resetBall(-1);
-    }
+    if (ball.x > W + R) { score += 5; resetBall(-1); }
     if (ball.x < -R) {
       lives -= 1;
       if (lives <= 0) gameOver();
@@ -315,32 +315,85 @@
     }
   }
 
+  // ---------- drawing ----------
+  function text(str, x, y, size) {
+    ctx.font = size + 'px ' + FONT;
+    ctx.fillText(str, x, y);
+  }
+
+  function drawTable(top) {
+    ctx.textAlign = 'center';
+    text('HIGH SCORES', W / 2, top, 16);
+    if (scoresStatus === 'loading') { text('LOADING...', W / 2, top + 50, 16); return; }
+    if (scoresStatus === 'error' && !highScores.length) { text('SCORES UNAVAILABLE', W / 2, top + 50, 16); return; }
+
+    let hi = -1;
+    if (newEntry) {
+      hi = highScores.findIndex(s => String(s.name) === newEntry.name && s.score === newEntry.score);
+    }
+    for (let i = 0; i < MAX_SCORES; i++) {
+      const s = highScores[i];
+      const name = s ? String(s.name).padEnd(3, ' ') : '---';
+      const pts = s ? String(s.score).padStart(5, ' ') : '    -';
+      if (i === hi && !blink(250)) continue; // your new score blinks
+      text((i + 1) + '. ' + name + '  ' + pts, W / 2, top + 25 + i * 20, 16);
+    }
+  }
+
+  function drawPlaying() {
+    for (let y = 0; y < H; y += 16) ctx.fillRect(W / 2 - 1, y, 2, 8);
+    ctx.fillRect(GAP, player.y, PW, PH);
+    ctx.fillRect(W - GAP - PW, cpu.y, PW, PH);
+    ctx.fillRect(ball.x - R, ball.y - R, R * 2, R * 2);
+
+    ctx.textAlign = 'left';
+    text('SCORE ' + score, 22, 24, 16);
+    ctx.textAlign = 'right';
+    text('LIVES ' + lives, W - 22, 24, 16);
+  }
+
+  function drawEntering() {
+    ctx.textAlign = 'center';
+    text('NEW HIGH SCORE!  ' + score, W / 2, 45, 16);
+    text('ENTER YOUR INITIALS', W / 2, 72, 16);
+
+    for (let i = 0; i < 3; i++) {
+      text(CHARS[initials[i]], SLOT_X[i], LETTER_Y, 32);
+      if (i === slot) {
+        text('\u25B2', SLOT_X[i], LETTER_Y - 38, 14);
+        text('\u25BC', SLOT_X[i], LETTER_Y + 28, 14);
+        if (blink(300)) ctx.fillRect(SLOT_X[i] - 10, LETTER_Y + 5, 20, 2);
+      }
+    }
+
+    ctx.strokeStyle = GREEN;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(END_BTN.x, END_BTN.y, END_BTN.w, END_BTN.h);
+    text('END', W / 2, END_BTN.y + 19, 16);
+
+    text('\u2191\u2193 letter   \u2190\u2192 move   ENTER ok', W / 2, H - 6, 11);
+  }
+
   function draw() {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
-
-    ctx.fillStyle = '#00ff00';
-    for (let y = 0; y < H; y += 16) ctx.fillRect(W / 2 - 1, y, 2, 8);
-
-    ctx.fillRect(GAP, player.y, PW, PH);
-    ctx.fillRect(W - GAP - PW, cpu.y, PW, PH);
-    if (state === 'playing') ctx.fillRect(ball.x - R, ball.y - R, R * 2, R * 2);
-
-    ctx.font = '16px "Courier New", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('SCORE ' + score, 22, 24);
-    ctx.textAlign = 'right';
-    ctx.fillText('LIVES ' + lives, W - 22, 24);
-
+    ctx.fillStyle = GREEN;
     ctx.textAlign = 'center';
-    if (state === 'ready') {
-      ctx.fillText('CLICK TO PLAY', W / 2, H / 2 + 40);
+
+    if (state === 'playing') {
+      drawPlaying();
     } else if (state === 'entering') {
-      ctx.fillText('GAME OVER', W / 2, H / 2 - 10);
-      ctx.fillText('ENTER YOUR INITIALS BELOW', W / 2, H / 2 + 20);
+      drawEntering();
+    } else if (state === 'saving') {
+      text('SAVING...', W / 2, H / 2, 16);
+    } else if (state === 'ready') {
+      text('PONG', W / 2, 50, 28);
+      drawTable(85);
+      if (blink(500)) text('CLICK TO PLAY', W / 2, H - 15, 16);
     } else if (state === 'over') {
-      ctx.fillText('GAME OVER', W / 2, H / 2 - 10);
-      ctx.fillText('CLICK TO PLAY AGAIN', W / 2, H / 2 + 20);
+      text('GAME OVER   SCORE ' + score, W / 2, 45, 16);
+      drawTable(85);
+      if (blink(500)) text('CLICK TO PLAY AGAIN', W / 2, H - 15, 16);
     }
   }
 
